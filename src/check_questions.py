@@ -42,7 +42,7 @@ def main() -> None:
             )
         rows.append(row)
 
-    expected_splits = {"dev": 10, "test": 25}
+    expected_splits = {"dev": 20, "test": 50}
     for split, expected in expected_splits.items():
         actual = sum(row["split"] == split for row in rows)
         if actual != expected:
@@ -52,13 +52,13 @@ def main() -> None:
 
     answerable = sum(row["answerable"] for row in rows)
     unanswerable = sum(not row["answerable"] for row in rows)
-    if len(rows) != 35:
-        raise SystemExit(f"Expected 35 questions, found {len(rows)}")
-    if answerable != 30 or unanswerable != 5:
+    if len(rows) != 70:
+     raise SystemExit(f"Expected 70 questions, found {len(rows)}")
+    if answerable != 60 or unanswerable != 10:
         raise SystemExit(
-            f"Expected 30 answerable and 5 unanswerable, "
-            f"found {answerable} and {unanswerable}"
-        )
+        f"Expected 60 answerable and 10 unanswerable, "
+        f"found {answerable} and {unanswerable}"
+    )
 
     ids = [row["id"] for row in rows]
     if len(ids) != len(set(ids)):
