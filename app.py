@@ -6,8 +6,8 @@ from src.bm25 import load
 from src.dense import DenseRetriever
 from src.generate import answer
 from src.web import web_search
-
-st.set_page_config(page_title="ResearchPilot", page_icon="📚", layout="wide",
+from src.agent import run_agent
+st.set_page_config(page_title="ResearchPilot", page_icon="RP", layout="wide",
                    initial_sidebar_state="expanded")
 
 st.markdown(
@@ -19,8 +19,12 @@ st.markdown(
     }
     .stApp {
         background: radial-gradient(circle at 82% 8%, rgba(91,91,214,.055), transparent 24rem), var(--rp-bg);
-        color: var(--rp-ink);
+        color: #1f2937;
     }
+    .stMarkdown, .stMarkdown p, .stMarkdown li,
+    [data-testid="stMarkdownContainer"], [data-testid="stMarkdownContainer"] p,
+    [data-testid="stCaptionContainer"] { color: #263246; }
+    .stMarkdown p { line-height: 1.65; }
     [data-testid="stSidebar"] { background: rgba(255,255,255,.92); border-right: 1px solid var(--rp-line); }
     [data-testid="stSidebar"] > div:first-child { padding-top: 1.25rem; }
     [data-testid="stHeader"] { background: transparent; }
@@ -56,10 +60,18 @@ st.markdown(
     }
     [data-testid="stChatInput"] textarea { font-size: .96rem; }
     [data-testid="stChatMessage"] {
-        max-width: 860px; margin: 0 auto; border: 1px solid transparent;
-        border-radius: 16px; padding: .75rem 1rem;
+        max-width: 860px; margin: 0 auto; border: 1px solid #dfe4ec;
+        border-radius: 14px; padding: 1rem 1.1rem; background: #ffffff; color: #263246;
     }
-    [data-testid="stChatMessage"]:nth-of-type(even) { background: rgba(255,255,255,.72); border-color: var(--rp-line); }
+    [data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] {
+        color: #263246; font-size: 1rem; line-height: 1.65;
+    }
+    [data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] strong {
+        color: #172033;
+    }
+    [data-testid="stChatMessage"] [data-testid="chatAvatarIcon"] {
+        background: #eceefd; color: #4545b8; font-weight: 800;
+    }
     [data-testid="stExpander"] { border: 1px solid var(--rp-line) !important; border-radius: 12px !important; background: white; }
     [data-testid="stExpander"] summary { color: #4c5264; font-weight: 650; }
     .rp-source-label {
@@ -213,15 +225,15 @@ if not st.session_state.messages and not prompt:
                 st.rerun()
 
 for message in st.session_state.messages:
-    with st.chat_message(message["role"], avatar="🧑" if message["role"] == "user" else "📚"):
+    with st.chat_message(message["role"], avatar="You" if message["role"] == "user" else "RP"):
         show(message)
 
 if prompt:
     user = {"role": "user", "text": prompt}
     st.session_state.messages.append(user)
-    with st.chat_message("user", avatar="🧑"):
+    with st.chat_message("user", avatar="You"):
         show(user)
-    with st.chat_message("assistant", avatar="📚"):
+    with st.chat_message("assistant", avatar="RP"):
         try:
             with st.spinner("Retrieving passages and synthesizing evidence…"):
                 reply = ask(prompt, use_web)

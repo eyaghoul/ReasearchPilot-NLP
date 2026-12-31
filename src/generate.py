@@ -16,6 +16,11 @@ def answer(question, hits, seed=SEED, temperature=0.0):
                   {"role": "user", "content": f"{context}\n\nQuestion: {question}"}],
         options={"temperature": temperature, "seed": seed, "num_ctx": 5192})
     text = r["message"]["content"].strip()
+    refusal = (re.search(r"insufficient[_ ]evidence", text, re.I)
+            or re.match(r"(the )?(provided )?(text|passages|documents)[^.]*"
+                        r"(do|does) not (contain|provide|cover|mention)", text, re.I))
+    if refusal:
+        return "INSUFFICIENT_EVIDENCE", [], []
     cited = {int(n) for group in re.findall(r"\[([\d,\s]+)\]", text)
              for n in re.findall(r"\d+", group)}
     invalid = sorted(n for n in cited if not 1 <= n <= len(hits))
