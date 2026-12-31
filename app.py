@@ -2,7 +2,6 @@ import csv
 import html
 import uuid
 from pathlib import Path
-
 import streamlit as st
 
 from src.bm25 import load
@@ -115,10 +114,33 @@ def get_retriever():
     return DenseRetriever(load())
 
 
+def context_prompt(question, previous):
+    """Give the model the recent conversation while keeping the paper passages as evidence."""
+    if not previous:
+        return question
+    exchanges = []
+    for message in previous[-8:]:
+        role = "User" if message["role"] == "user" else "ResearchPilot"
+        text = " ".join(message.get("text", "").split())
+        if text:
+            exchanges.append(f"{role}: {text[:700]}")
+    if not exchanges:
+        return question
+    return (
+        "Previous conversation:\n"
+        + "\n".join(exchanges)
+        + "\n\nCurrent question:\n"
+        + question
+        + "\n\nUse the previous conversation only to interpret references in the current question "
+        "(for example: 'it', 'that method', or 'compare it'). Answer the current question "
+        "using the numbered passages only."
+    )
+
+
 def ask(question, use_web, previous):
     query = standalone(question, previous)
     hits = get_retriever().search(query)
-    text, cited, invalid = answer(query, hits)
+    text, cited, invalid = answer(context_prompt(question, previous), hits)
     message = {"role": "assistant", "text": text, "sources": [], "web": None,
                "invalid": invalid, "query": query if query != question else None}
     if "INSUFFICIENT_EVIDENCE" in text:
