@@ -14,7 +14,7 @@ def answer(question, hits, seed=SEED, temperature=0.0):
     r = ollama.chat(model=LLM_MODEL, think=False,
         messages=[{"role": "system", "content": SYSTEM},
                   {"role": "user", "content": f"{context}\n\nQuestion: {question}"}],
-        options={"temperature": temperature, "seed": seed, "num_ctx": 8192})
+        options={"temperature": temperature, "seed": seed, "num_ctx": 5192})
     text = r["message"]["content"].strip()
     cited = {int(n) for group in re.findall(r"\[([\d,\s]+)\]", text)
              for n in re.findall(r"\d+", group)}
