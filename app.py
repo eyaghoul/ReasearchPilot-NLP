@@ -1,99 +1,109 @@
-import streamlit as st
 import csv
+import html
+import uuid
 from pathlib import Path
+
+import streamlit as st
 
 from src.bm25 import load
 from src.dense import DenseRetriever
 from src.generate import answer
-from src.web import web_search
-from src.agent import run_agent
+from src.history import load_chats, save_chat, clear_chats, standalone
+
 st.set_page_config(page_title="ResearchPilot", page_icon="RP", layout="wide",
                    initial_sidebar_state="expanded")
 
+# Palette: ink blue #14284b, paper #fdfcf8, rule #e4e0d4, highlighter #ffef6b
 st.markdown(
     """
     <style>
+    @import url('https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&display=swap');
     :root {
-        --rp-bg: #f6f7fb; --rp-ink: #172033; --rp-muted: #697386;
-        --rp-line: #e7eaf0; --rp-indigo-dark: #4545b8;
+        --ink: #14284b; --text: #243047; --muted: #5d677a;
+        --paper: #fdfcf8; --shelf: #f5f2e9; --rule: #e4e0d4; --marker: #ffef6b;
+        --serif: 'Source Serif 4', 'Iowan Old Style', Georgia, serif;
     }
-    .stApp {
-        background: radial-gradient(circle at 82% 8%, rgba(91,91,214,.055), transparent 24rem), var(--rp-bg);
-        color: #1f2937;
-    }
-    .stMarkdown, .stMarkdown p, .stMarkdown li,
+    .stApp { background: var(--paper); color: var(--text); color-scheme: light; }
+    /* Keep the paper look without a theme file, even if the system is in dark mode */
+    [data-testid="stBottom"] > div, [data-testid="stBottomBlockContainer"] { background: var(--paper); }
+    [data-testid="stChatInput"] div { background: #fff; }
+    [data-testid="stChatInput"] textarea { color: var(--text); caret-color: var(--ink); }
+    [data-testid="stChatInput"] textarea::placeholder { color: var(--muted); }
     [data-testid="stMarkdownContainer"], [data-testid="stMarkdownContainer"] p,
-    [data-testid="stCaptionContainer"] { color: #263246; }
-    .stMarkdown p { line-height: 1.65; }
-    [data-testid="stSidebar"] { background: rgba(255,255,255,.92); border-right: 1px solid var(--rp-line); }
-    [data-testid="stSidebar"] > div:first-child { padding-top: 1.25rem; }
+    [data-testid="stCaptionContainer"], [data-testid="stSpinner"] { color: var(--text); }
+    [data-testid="stHeader"] button, [data-testid="stToolbar"] * { color: var(--ink); }
+    [data-testid="stExpander"] summary, [data-testid="stExpander"] summary svg { background: var(--shelf); color: var(--ink); }
     [data-testid="stHeader"] { background: transparent; }
-    [data-testid="stMainBlockContainer"] { max-width: 980px; padding-top: 2.5rem; padding-bottom: 7rem; }
-    .brand-mark {
-        width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center;
-        background: linear-gradient(145deg, #6d6de1, #4949b8); color: white;
-        font-size: .78rem; font-weight: 800; box-shadow: 0 8px 18px rgba(91,91,214,.20);
+    #MainMenu, footer { visibility: hidden; }
+    [data-testid="stMainBlockContainer"] { max-width: 860px; padding-top: 3rem; padding-bottom: 8rem; }
+    .stApp h1, .stApp h2, .stApp h3, .stApp h4 {
+        font-family: var(--serif); color: var(--ink); letter-spacing: -.01em;
     }
-    .rp-hero { text-align: center; max-width: 720px; margin: 1.5rem auto 2.2rem; padding: 1.5rem 1rem .5rem; }
-    .rp-kicker {
-        display: inline-flex; align-items: center; gap: .45rem; border: 1px solid #e2e4f3;
-        background: rgba(255,255,255,.78); border-radius: 999px; padding: .38rem .7rem;
-        color: #6667b4; font-size: .76rem; font-weight: 700; text-transform: uppercase;
+
+    /* Sidebar: the catalogue desk */
+    [data-testid="stSidebar"] { background: var(--ink); }
+    [data-testid="stSidebar"] p, [data-testid="stSidebar"] span,
+    [data-testid="stSidebar"] label { color: #e8ecf5; }
+    .rp-brand { font-family: var(--serif); font-size: 1.5rem; font-weight: 700; color: #fff; }
+    .rp-copy { font-family: var(--serif); font-style: italic; line-height: 1.55; }
+    .rp-stats { border-top: 1px solid #3a4d72; margin: .5rem 0 1rem; }
+    .rp-stat { display: flex; justify-content: space-between; align-items: baseline;
+               border-bottom: 1px solid #3a4d72; padding: .6rem 0; }
+    [data-testid="stSidebar"] .rp-stat strong { font-family: var(--serif); font-size: 1.4rem; color: var(--marker); }
+    [data-testid="stSidebar"] .stButton button {
+        background: var(--paper); border: 1px solid var(--paper); border-radius: 4px;
     }
-    .rp-kicker-dot { width: 6px; height: 6px; border-radius: 50%; background: #6b6bdc; }
-    .rp-hero h1 {
-        margin: .85rem 0 .55rem; color: var(--rp-ink); font-size: clamp(2.15rem, 4vw, 3.45rem);
-        line-height: 1.08; letter-spacing: -.045em; font-weight: 780;
-    }
-    .rp-hero p { margin: 0 auto; max-width: 610px; color: var(--rp-muted); font-size: 1.02rem; line-height: 1.65; }
+    [data-testid="stSidebar"] .stButton button p { color: var(--ink); font-weight: 700; }
+    [data-testid="stSidebar"] .stButton button:hover { background: var(--marker); border-color: var(--marker); }
+
+    [data-testid="stSidebar"] [data-testid="stCheckbox"] label > span + div { background: #566a92; }
+    [data-testid="stSidebar"] [data-testid="stCheckbox"] label[data-selected="true"] > span + div { background: var(--marker); }
+    [data-testid="stSidebar"] [data-testid="stCheckbox"] label > span + div > div { background: var(--ink); }
+
+    /* Title page */
+    .rp-hero { border-top: 3px double var(--ink); border-bottom: 1px solid var(--rule);
+               text-align: center; padding: 2.4rem 1rem 2rem; margin-bottom: 1.6rem; }
+    .rp-kicker { font-size: .74rem; font-weight: 700; letter-spacing: .18em;
+                 text-transform: uppercase; color: var(--muted); }
+    .stApp .rp-hero h1 { font-size: clamp(2.3rem, 5vw, 3.5rem); line-height: 1.1; margin: .6rem 0; }
+    .rp-hero p { font-family: var(--serif); font-size: 1.12rem; color: var(--muted);
+                 max-width: 580px; margin: 0 auto; }
+
+    /* Suggested questions */
     [class*="st-key-prompt_"] button {
-        min-height: 78px; border: 1px solid var(--rp-line); border-radius: 14px;
-        background: rgba(255,255,255,.92); color: #394155; text-align: left;
-        padding: .75rem .9rem; white-space: normal; line-height: 1.35;
+        min-height: 104px; background: #fff; border: 1px solid var(--rule);
+        border-left: 4px solid var(--ink); border-radius: 4px; justify-content: flex-start;
     }
-    [class*="st-key-prompt_"] button:hover {
-        border-color: #cfcff2; box-shadow: 0 8px 20px rgba(91,91,214,.08); color: var(--rp-indigo-dark);
+    [class*="st-key-prompt_"] button div, [class*="st-key-prompt_"] button span {
+        white-space: normal; overflow: visible; text-overflow: clip; text-align: left;
     }
-    [data-testid="stChatInput"] {
-        max-width: 980px; margin: auto; border: 1px solid #dde1ea; border-radius: 18px;
-        background: rgba(255,255,255,.98); box-shadow: 0 12px 35px rgba(24,32,51,.10);
+    [class*="st-key-prompt_"] button p { display: block; white-space: normal; text-align: left; color: var(--text); }
+    [class*="st-key-prompt_"] button p:first-child {
+        font-family: var(--serif); font-size: 1.08rem; font-weight: 600; color: var(--ink);
     }
-    [data-testid="stChatInput"] textarea { font-size: .96rem; }
-    [data-testid="stChatMessage"] {
-        max-width: 860px; margin: 0 auto; border: 1px solid #dfe4ec;
-        border-radius: 14px; padding: 1rem 1.1rem; background: #ffffff; color: #263246;
+    [class*="st-key-prompt_"] button:hover { border-color: var(--ink); background: var(--shelf); }
+
+    /* Conversation */
+    [data-testid="stChatMessage"] { background: #fff; border: 1px solid var(--rule);
+                                    border-radius: 6px; padding: 1.1rem 1.2rem; }
+    [data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] p,
+    [data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] li {
+        font-family: var(--serif); font-size: 1.1rem; line-height: 1.7; color: var(--text);
     }
-    [data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] {
-        color: #263246; font-size: 1rem; line-height: 1.65;
+    [data-testid="stChatInput"] { border: 1px solid var(--ink); border-radius: 6px; background: #fff; }
+
+    /* Cited passages */
+    .rp-source-label { border-bottom: 1px solid var(--ink); color: var(--ink); margin: 1.2rem 0 .4rem;
+                       font-size: .75rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+    [data-testid="stExpander"] details { border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); }
+    [data-testid="stExpander"] summary p { font-weight: 600; color: var(--ink); }
+    .rp-passage { font-family: var(--serif); font-size: 1.04rem; line-height: 1.85; margin: 0 0 .6rem; }
+    .rp-passage mark {
+        background: linear-gradient(transparent 8%, var(--marker) 8%, var(--marker) 92%, transparent 92%);
+        color: #1b2233; padding: 0 .18em;
+        -webkit-box-decoration-break: clone; box-decoration-break: clone;
     }
-    [data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] strong {
-        color: #172033;
-    }
-    [data-testid="stChatMessage"] [data-testid="chatAvatarIcon"] {
-        background: #eceefd; color: #4545b8; font-weight: 800;
-    }
-    [data-testid="stExpander"] { border: 1px solid var(--rp-line) !important; border-radius: 12px !important; background: white; }
-    [data-testid="stExpander"] summary { color: #4c5264; font-weight: 650; }
-    .rp-source-label {
-        margin: 1.2rem 0 .55rem; color: var(--rp-muted); font-size: .78rem;
-        font-weight: 750; letter-spacing: .08em; text-transform: uppercase;
-    }
-    .rp-sidebar-brand { display: flex; align-items: center; gap: .7rem; margin-bottom: .25rem; }
-    .rp-sidebar-brand strong { color: var(--rp-ink); font-size: 1.05rem; }
-    .rp-sidebar-copy { color: var(--rp-muted); line-height: 1.55; margin: .7rem 0 1.2rem; }
-    .rp-stats { display: grid; grid-template-columns: 1fr 1fr; gap: .55rem; margin: 1rem 0 1.25rem; }
-    .rp-stat { border: 1px solid var(--rp-line); border-radius: 12px; background: #fafbfe; padding: .65rem; }
-    .rp-stat strong { display: block; color: var(--rp-ink); font-size: 1.05rem; }
-    .rp-stat span { color: var(--rp-muted); font-size: .72rem; }
-    [data-testid="stSidebar"] .stButton > button {
-        border-radius: 10px; border: 1px solid var(--rp-line); background: white; color: #454c60;
-    }
-    [data-testid="stSidebar"] .stButton > button:hover { border-color: #cfcff2; color: var(--rp-indigo-dark); }
-    @media (max-width: 700px) {
-        [data-testid="stMainBlockContainer"] { padding-top: 1.25rem; }
-        .rp-hero { margin-top: .5rem; }
-        .rp-hero h1 { font-size: 2.15rem; }
-    }
+    .rp-link { color: var(--ink) !important; font-weight: 600; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -105,15 +115,21 @@ def get_retriever():
     return DenseRetriever(load())
 
 
-def ask(question, use_web):
-    hits = get_retriever().search(question)
-    text, cited, invalid = answer(question, hits)
-    message = {"role": "assistant", "text": text, "sources": [], "web": None, "invalid": invalid}
+def ask(question, use_web, previous):
+    query = standalone(question, previous)
+    hits = get_retriever().search(query)
+    text, cited, invalid = answer(query, hits)
+    message = {"role": "assistant", "text": text, "sources": [], "web": None,
+               "invalid": invalid, "query": query if query != question else None}
     if "INSUFFICIENT_EVIDENCE" in text:
         message["text"] = "**Insufficient evidence** in the paper collection."
         message["invalid"] = []
         if use_web:
-            message["web"] = web_search(question)
+            try:
+                from src.web import web_search
+                message["web"] = web_search(query)
+            except ImportError:
+                message["web"] = []
     else:
         message["sources"] = [(i, hits[i - 1]) for i in cited if 1 <= i <= len(hits)]
     return message
@@ -126,15 +142,22 @@ def paper_url(paper_id):
 
 
 def show(message):
+    if message.get("query"):
+        st.caption(f"Searched as: {message['query']}")
     st.markdown(message["text"])
     if message.get("invalid"):
         st.warning(f"Invalid citation numbers: {message['invalid']}")
     if message.get("sources"):
         st.markdown('<div class="rp-source-label">Cited passages</div>', unsafe_allow_html=True)
     for number, hit in message.get("sources", []):
-        with st.expander(f"[{number}] {hit['title']}"):
-            st.write(hit["text"])
-            st.markdown(f"[Open the paper]({paper_url(hit['paper_id'])})")
+        with st.expander(f"[{number}] {hit['title']}", expanded=True):
+            # Escaped, so paper text is shown literally and never read as HTML or Markdown
+            passage = html.escape(" ".join(hit["text"].split()))
+            url = html.escape(paper_url(hit["paper_id"]))
+            st.html(
+                f'<p class="rp-passage"><mark>{passage}</mark></p>'
+                f'<a class="rp-link" href="{url}" target="_blank">Open the paper</a>'
+            )
     if message.get("web") is not None:
         if not message["web"]:
             st.info("The web search returned nothing. Check your connection and try again.")
@@ -148,21 +171,22 @@ def show(message):
                 st.caption(result.get("body", "")[:250])
 
 
+def new_chat():
+    st.session_state.messages = []
+    st.session_state.chat_id = uuid.uuid4().hex
+
+
 if "messages" not in st.session_state:
     st.session_state.messages = []
+if "chat_id" not in st.session_state:
+    st.session_state.chat_id = uuid.uuid4().hex
+if "pending_prompt" not in st.session_state:
+    st.session_state.pending_prompt = None
 
 with st.sidebar:
+    st.markdown('<div class="rp-brand">ResearchPilot</div>', unsafe_allow_html=True)
     st.markdown(
-        """
-        <div class="rp-sidebar-brand">
-            <div class="brand-mark">RP</div>
-            <strong>ResearchPilot</strong>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        '<p class="rp-sidebar-copy">Evidence-grounded answers from a curated research library.</p>',
+        '<p class="rp-copy">Evidence-grounded answers from a curated research library.</p>',
         unsafe_allow_html=True,
     )
 
@@ -174,25 +198,33 @@ with st.sidebar:
     st.markdown(
         f"""
         <div class="rp-stats">
-            <div class="rp-stat"><strong>{len(metadata)}</strong><span>Papers</span></div>
-            <div class="rp-stat"><strong>{themes}</strong><span>Research areas</span></div>
+            <div class="rp-stat"><span>Papers</span><strong>{len(metadata)}</strong></div>
+            <div class="rp-stat"><span>Research areas</span><strong>{themes}</strong></div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
     use_web = st.toggle("Fallback web search", value=True)
-    st.caption("Use the web only when the paper collection has no answer.")
+    st.markdown("Use the web only when the paper collection has no answer.")
 
     if st.button("New research chat", use_container_width=True):
-        st.session_state.messages = []
+        new_chat()
         st.rerun()
-    st.caption("Each question is answered independently.")
+
+    st.markdown("**History**")
+    for chat in load_chats()[:10]:
+        if st.button(chat["title"], key=f"chat_{chat['id']}", use_container_width=True):
+            st.session_state.chat_id = chat["id"]
+            st.session_state.messages = chat["messages"]
+            st.rerun()
+
+    if st.button("Clear history", use_container_width=True):
+        clear_chats()
+        new_chat()
+        st.rerun()
 
 prompt = st.chat_input("Ask about a method, finding, or comparison...")
-
-if "pending_prompt" not in st.session_state:
-    st.session_state.pending_prompt = None
 
 if st.session_state.pending_prompt:
     prompt = st.session_state.pending_prompt
@@ -202,10 +234,10 @@ if not st.session_state.messages and not prompt:
     st.markdown(
         """
         <section class="rp-hero">
-            <div class="rp-kicker"><span class="rp-kicker-dot"></span> Research intelligence</div>
+            <div class="rp-kicker">The reading room</div>
             <h1>Explore the evidence.</h1>
-            <p>Ask a focused question and ResearchPilot will retrieve relevant passages,
-            synthesize the findings, and link every answer back to the source.</p>
+            <p>Ask a focused question. ResearchPilot retrieves relevant passages,
+            synthesizes the findings and shows you where they came from.</p>
         </section>
         """,
         unsafe_allow_html=True,
@@ -225,20 +257,23 @@ if not st.session_state.messages and not prompt:
                 st.rerun()
 
 for message in st.session_state.messages:
-    with st.chat_message(message["role"], avatar="You" if message["role"] == "user" else "RP"):
+    with st.chat_message(message["role"]):
         show(message)
 
 if prompt:
+    previous = list(st.session_state.messages)
     user = {"role": "user", "text": prompt}
     st.session_state.messages.append(user)
-    with st.chat_message("user", avatar="You"):
+    with st.chat_message("user"):
         show(user)
-    with st.chat_message("assistant", avatar="RP"):
+    with st.chat_message("assistant"):
         try:
             with st.spinner("Retrieving passages and synthesizing evidence…"):
-                reply = ask(prompt, use_web)
+                reply = ask(prompt, use_web, previous)
         except Exception as error:
             reply = {"role": "assistant",
                      "text": f"I couldn't answer. Check that Ollama is running.\n\n`{str(error)[:200]}`"}
         show(reply)
     st.session_state.messages.append(reply)
+    save_chat(st.session_state.chat_id, st.session_state.messages)
+    st.rerun()
